@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Overdrive - Highway Racer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap');
+        
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #050505;
+            font-family: 'Orbitron', sans-serif;
+            touch-action: manipulation;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        canvas {
+            display: block;
+            box-shadow: 0 0 50px rgba(0, 255, 255, 0.2);
+            max-width: 100%;
+            max-height: 100%;
+        }
+
+        .ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #0ff;
+            text-shadow: 0 0 10px #0ff;
+            pointer-events: none;
+        }
+
+        #menu, #game-over {
+            position: absolute;
+            background: rgba(0, 0, 0, 0.85);
+            padding: 2rem;
+            border: 2px solid #0ff;
+            border-radius: 1rem;
+            text-align: center;
+            color: #0ff;
+            box-shadow: 0 0 30px #0ff;
+            z-index: 10;
+        }
+
+        .btn {
+            background: transparent;
+            border: 2px solid #0ff;
+            color: #0ff;
+            padding: 10px 25px;
+            margin-top: 20px;
+            cursor: pointer;
+            font-family: 'Orbitron', sans-serif;
+            text-transform: uppercase;
+            transition: 0.3s;
+            pointer-events: auto;
+        }
+
+        .btn:hover {
+            background: #0ff;
+            color: #000;
+            box-shadow: 0 0 20px #0ff;
+        }
+
+        .hidden { display: none; }
+
+        .controls-hint {
+            position: absolute;
+            bottom: 20px;
+            color: rgba(0, 255, 255, 0.5);
+            font-size: 0.8rem;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div class="ui-layer">
+        <div class="text-2xl font-bold">SKOR: <span id="score">0</span></div>
+        <div class="text-sm">KECEPATAN: <span id="speed-val">0</span> km/h</div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Main Menu -->
+    <div id="menu">
+        <h1 class="text-4xl font-bold mb-4">NEON OVERDRIVE</h1>
+        <p class="mb-6">Kemudikan mobilmu, hindari tabrakan!</p>
+        <button class="btn" onclick="startGame()">Mulai Balapan</button>
+        <div class="mt-4 text-xs opacity-60">Gunakan Panah Kiri/Kanan atau Tap Layar</div>
+    </div>
+
+    <!-- Game Over Screen -->
+    <div id="game-over" class="hidden">
+        <h2 class="text-3xl font-bold mb-2 text-red-500">TABRAKAN!</h2>
+        <p class="mb-1 text-xl">Skor Akhir: <span id="final-score">0</span></p>
+        <p class="text-sm mb-4">Rekor Terbaik: <span id="high-score">0</span></p>
+        <button class="btn" onclick="startGame()">Coba Lagi</button>
+    </div>
+
+    <div class="controls-hint">TAP SISI KIRI/KANAN UNTUK BELOK</div>
+</div>
+
+<script>
+    /** @type {HTMLCanvasElement} */
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const speedEl = document.getElementById('speed-val');
+    const menuEl = document.getElementById('menu');
+    const gameOverEl = document.getElementById('game-over');
+    const finalScoreEl = document.getElementById('final-score');
+    const highScoreEl = document.getElementById('high-score');
+
+    // Game Constants
+    const LANES = 3;
+    const LANE_WIDTH = 100;
+    const CAR_WIDTH = 60;
+    const CAR_HEIGHT = 100;
+    
+    // Game State
+    let gameActive = false;
+    let score = 0;
+    let gameSpeed = 5;
+    let playerLane = 1; // 0, 1, 2
+    let playerX = 0;
+    let targetX = 0;
+    let obstacles = [];
+    let coins = [];
+    let particles = [];
+    let frameCount = 0;
+    let highScore = localStorage.getItem('neon_high_score') || 0;
+
+    function initCanvas() {
+        canvas.width = 360;
+        canvas.height = window.innerHeight > 700 ? 700 : window.innerHeight;
+        playerX = (canvas.width / 2);
+        targetX = getLaneX(playerLane);
+    }
+
+    function getLaneX(lane) {
+        const start = (canvas.width - (LANES * LANE_WIDTH)) / 2;
+        return start + (lane * LANE_WIDTH) + (LANE_WIDTH / 2);
+    }
+
+    // Classes
+    class Obstacle {
+        constructor() {
+            this.lane = Math.floor(Math.random() * LANES);
+            this.x = getLaneX(this.lane);
+            this.y = -100;
+            this.color = `hsl(${Math.random() * 360}, 70%, 50%)`;
+            this.speed = gameSpeed * (0.8 + Math.random() * 0.4);
+        }
+        update() {
+            this.y += this.speed;
+        }
+        draw() {
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = this.color;
+            ctx.fillStyle = this.color;
+            // Draw Enemy Car Body
+            ctx.fillRect(this.x - CAR_WIDTH/2, this.y - CAR_HEIGHT/2, CAR_WIDTH, CAR_HEIGHT);
+            // Roof
+            ctx.fillStyle = 'rgba(0,0,0,0.5)';
+            ctx.fillRect(this.x - CAR_WIDTH/3, this.y - CAR_HEIGHT/4, CAR_WIDTH/1.5, CAR_HEIGHT/2.5);
+            ctx.shadowBlur = 0;
+        }
+    }
+
+    class Coin {
+        constructor() {
+            this.lane = Math.floor(Math.random() * LANES);
+            this.x = getLaneX(this.lane);
+            this.y = -50;
+        }
+        update() {
+            this.y += gameSpeed;
+        }
+        draw() {
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = '#ffd700';
+            ctx.fillStyle = '#ffd700';
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, 15, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+        }
+    }
+
+    class Particle {
+        constructor(x, y, color) {
+            this.x = x;
+            this.y = y;
+            this.color = color;
+            this.size = Math.random() * 4 + 1;
+            this.vx = (Math.random() - 0.5) * 10;
+            this.vy = (Math.random() - 0.5) * 10;
+            this.life = 1.0;
+        }
+        update() {
+            this.x += this.vx;
+            this.y += this.vy;
+            this.life -= 0.02;
+        }
+        draw() {
+            ctx.globalAlpha = this.life;
+            ctx.fillStyle = this.color;
+            ctx.fillRect(this.x, this.y, this.size, this.size);
+            ctx.globalAlpha = 1.0;
+        }
+    }
+
+    function createExplosion(x, y, color) {
+        for(let i=0; i<20; i++) {
+            particles.push(new Particle(x, y, color));
+        }
+    }
+
+    // Input Handling
+    window.addEventListener('keydown', (e) => {
+        if(!gameActive) return;
+        if(e.key === 'ArrowLeft' || e.key === 'a') movePlayer(-1);
+        if(e.key === 'ArrowRight' || e.key === 'd') movePlayer(1);
+    });
+
+    canvas.addEventListener('touchstart', (e) => {
+        if(!gameActive) return;
+        const touchX = e.touches[0].clientX;
+        if(touchX < window.innerWidth / 2) movePlayer(-1);
+        else movePlayer(1);
+        e.preventDefault();
+    }, {passive: false});
+
+    function movePlayer(dir) {
+        playerLane = Math.max(0, Math.min(LANES - 1, playerLane + dir));
+        targetX = getLaneX(playerLane);
+    }
+
+    function startGame() {
+        gameActive = true;
+        score = 0;
+        gameSpeed = 5;
+        playerLane = 1;
+        obstacles = [];
+        coins = [];
+        particles = [];
+        menuEl.classList.add('hidden');
+        gameOverEl.classList.add('hidden');
+        initCanvas();
+        requestAnimationFrame(update);
+    }
+
+    function endGame() {
+        gameActive = false;
+        if(score > highScore) {
+            highScore = score;
+            localStorage.setItem('neon_high_score', highScore);
+        }
+        finalScoreEl.innerText = Math.floor(score);
+        highScoreEl.innerText = Math.floor(highScore);
+        gameOverEl.classList.remove('hidden');
+    }
+
+    function drawRoad() {
+        // Road surface
+        ctx.fillStyle = '#111';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Grid lines (vertical)
+        ctx.strokeStyle = '#222';
+        ctx.lineWidth = 2;
+        for(let i=0; i<=LANES; i++) {
+            const x = (canvas.width - (LANES * LANE_WIDTH)) / 2 + (i * LANE_WIDTH);
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, canvas.height);
+            ctx.stroke();
+        }
+
+        // Animated lane markers
+        ctx.strokeStyle = '#0ff';
+        ctx.setLineDash([40, 40]);
+        ctx.lineDashOffset = -frameCount * gameSpeed;
+        ctx.lineWidth = 1;
+        for(let i=1; i<LANES; i++) {
+            const x = (canvas.width - (LANES * LANE_WIDTH)) / 2 + (i * LANE_WIDTH);
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, canvas.height);
+            ctx.stroke();
+        }
+        ctx.setLineDash([]);
+    }
+
+    function drawPlayer() {
+        // Smooth transition
+        playerX += (targetX - playerX) * 0.15;
+
+        ctx.shadowBlur = 20;
+        ctx.shadowColor = '#0ff';
+        
+        // Car Body
+        ctx.fillStyle = '#0ff';
+        ctx.fillRect(playerX - CAR_WIDTH/2, canvas.height - 150, CAR_WIDTH, CAR_HEIGHT);
+        
+        // Windshield
+        ctx.fillStyle = '#000';
+        ctx.fillRect(playerX - CAR_WIDTH/2.5, canvas.height - 130, CAR_WIDTH/1.25, 30);
+
+        // Headlights
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(playerX - CAR_WIDTH/2, canvas.height - 150, 10, 5);
+        ctx.fillRect(playerX + CAR_WIDTH/2 - 10, canvas.height - 150, 10, 5);
+
+        ctx.shadowBlur = 0;
+    }
+
+    function update() {
+        if(!gameActive) return;
+
+        frameCount++;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        drawRoad();
+
+        // Spawn logic
+        if(frameCount % Math.max(20, Math.floor(60 - gameSpeed)) === 0) {
+            obstacles.push(new Obstacle());
+        }
+        if(frameCount % 120 === 0) {
+            coins.push(new Coin());
+        }
+
+        // Update & Draw Obstacles
+        for(let i = obstacles.length - 1; i >= 0; i--) {
+            obstacles[i].update();
+            obstacles[i].draw();
+
+            // Collision Check
+            const dx = Math.abs(playerX - obstacles[i].x);
+            const dy = Math.abs((canvas.height - 150 + CAR_HEIGHT/2) - obstacles[i].y);
+            
+            if(dx < CAR_WIDTH * 0.8 && dy < CAR_HEIGHT * 0.8) {
+                createExplosion(playerX, canvas.height - 150, '#0ff');
+                createExplosion(obstacles[i].x, obstacles[i].y, obstacles[i].color);
+                endGame();
+            }
+
+            if(obstacles[i].y > canvas.height + 100) {
+                obstacles.splice(i, 1);
+                score += 1;
+            }
+        }
+
+        // Update & Draw Coins
+        for(let i = coins.length - 1; i >= 0; i--) {
+            coins[i].update();
+            coins[i].draw();
+
+            const dx = Math.abs(playerX - coins[i].x);
+            const dy = Math.abs((canvas.height - 150 + CAR_HEIGHT/2) - coins[i].y);
+
+            if(dx < 40 && dy < 60) {
+                score += 50;
+                createExplosion(coins[i].x, coins[i].y, '#ffd700');
+                coins.splice(i, 1);
+            } else if(coins[i].y > canvas.height + 50) {
+                coins.splice(i, 1);
+            }
+        }
+
+        // Update & Draw Particles
+        for(let i = particles.length - 1; i >= 0; i--) {
+            particles[i].update();
+            particles[i].draw();
+            if(particles[i].life <= 0) particles.splice(i, 1);
+        }
+
+        drawPlayer();
+
+        // Progression
+        gameSpeed += 0.001;
+        score += 0.1;
+        
+        scoreEl.innerText = Math.floor(score);
+        speedEl.innerText = Math.floor(gameSpeed * 10);
+
+        requestAnimationFrame(update);
+    }
+
+    // Handle Resize
+    window.addEventListener('resize', initCanvas);
+    initCanvas();
+
+</script>
+</body>
+</html>
